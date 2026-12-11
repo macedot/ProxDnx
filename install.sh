@@ -20,7 +20,7 @@
 #   matching GitHub release (or uses --binary for a local file).
 # - Installs the binary to /usr/local/bin/proxdnx.
 # - Bootstraps the configuration at
-#     • $HOME/.config/proxdnx/config.yaml (only if missing)
+#     • /root/.config/proxdnx/config.yaml (only if missing)
 # - Installs the mDNS alias publisher:
 #     • /usr/local/bin/proxdnx-mdns-publish
 #     • /etc/systemd/system/proxdnx-mdns.service
@@ -51,7 +51,11 @@ BIN="/usr/local/bin/proxdnx"
 PUBLISHER_BIN="/usr/local/bin/proxdnx-mdns-publish"
 PUBLISHER_UNIT="/etc/systemd/system/proxdnx-mdns.service"
 SERVICE_FILE="/etc/systemd/system/proxdnx.service"
-CONF_DIR="${HOME:-/root}/.config/proxdnx"
+# The systemd unit below starts the daemon with --config under /root — keep
+# the bootstrap on the exact same path even when HOME points elsewhere
+# (sudo -E), or the daemon would read a different config than this script
+# wrote.
+CONF_DIR="/root/.config/proxdnx"
 CONF="${CONF_DIR}/config.yaml"
 LOG_DIR="/var/log/proxdnx"
 BIN_SRC=""
