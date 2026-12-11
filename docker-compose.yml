@@ -16,6 +16,9 @@ services:
       PROXDNX_URL: "http://192.168.1.10:8008"
       # Monitor auth (optional — only when the monitor requires it)
       # PROXDNX_TOKEN: "..."
+      # Monitor on HTTPS with the Proxmox certificate? Mount the cluster CA
+      # into the container and trust it next to the image's system roots:
+      # PROXDNX_CA_FILE: "/etc/proxdnx/pve-root-ca.pem"
       # API: bind all interfaces + require a token (non-loopback => use one!)
       PROXDNX_API_ADDR: "0.0.0.0:9973"
       PROXDNX_API_TOKEN: "change-me"

@@ -125,6 +125,7 @@ The daemon exports a small HTTP API reporting every domain it published:
 | `GET /api/domains` | All published domains: `{"domain","service","name","ip","port","stale","title","mismatch"}` |
 | `GET /api/static` | Static infrastructure entries (`enabled`, routes with names + targets) |
 | `GET /api/status` | Interval, enabled writers, `auth` flag, release `version`, last cycle stats (kept/added/removed/changed) |
+| `GET /api/public/version` | Release `version` as `{"version":"vX.Y.Z"}` — **no token needed**: the ProxMenux plugin Catalog asks it to show the installed version |
 | `GET /healthz` | Liveness — always open, even with `api_token` set |
 
 ```bash
@@ -144,7 +145,8 @@ overwritten on upgrade. A fully annotated copy lives in
 
 | Key | Default | Purpose |
 |---|---|---|
-| `url` | `http://127.0.0.1:8008` | ProxMenux Monitor API |
+| `url` | `http://127.0.0.1:8008` | ProxMenux Monitor API. `https://` works when the certificate is trusted by the system roots or by `ca_file` |
+| `ca_file` | *(empty)* | Extra CA bundle (PEM) the Monitor client trusts **next to** the system roots. Set `/etc/pve/pve-root-ca.pem` when the Monitor serves HTTPS with the Proxmox certificate. Must be readable and hold at least one certificate — otherwise startup is refused |
 | `bridge` | `vmbr0` | Host bridge whose subnet guests are matched against |
 | `network` | *(empty)* | Explicit CIDR override (e.g. `10.4.2.0/24`) |
 | `interval` | `60s` | Cycle interval |
@@ -167,10 +169,10 @@ can be driven entirely without a config file (docker compose, systemd
 `Environment=`, …):
 
 `PROXDNX_URL`, `PROXDNX_TOKEN`, `PROXDNX_USER`, `PROXDNX_PASSWORD`,
-`PROXDNX_TOTP`, `PROXDNX_BRIDGE`, `PROXDNX_NETWORK`, `PROXDNX_INTERVAL`,
-`PROXDNX_CADDY`, `PROXDNX_AVAHI`, `PROXDNX_HTTP`, `PROXDNX_STATIC`,
-`PROXDNX_FORCE_HTTPS`, `PROXDNX_PROBE`, `PROXDNX_AUTOFIX`, `PROXDNX_SCAN`,
-`PROXDNX_API_ADDR`, `PROXDNX_API_TOKEN`, `PROXDNX_LOG_FILE`
+`PROXDNX_TOTP`, `PROXDNX_CA_FILE`, `PROXDNX_BRIDGE`, `PROXDNX_NETWORK`,
+`PROXDNX_INTERVAL`, `PROXDNX_CADDY`, `PROXDNX_AVAHI`, `PROXDNX_HTTP`,
+`PROXDNX_STATIC`, `PROXDNX_FORCE_HTTPS`, `PROXDNX_PROBE`, `PROXDNX_AUTOFIX`,
+`PROXDNX_SCAN`, `PROXDNX_API_ADDR`, `PROXDNX_API_TOKEN`, `PROXDNX_LOG_FILE`
 
 Precedence: CLI flags > `PROXDNX_*` env > legacy `PROXMENUX_*` env (aliases
 for url/token/user/pass/totp) > config file > built-in defaults. Malformed
@@ -179,7 +181,8 @@ variable.
 
 Handy CLI flags (same precedence top): `-version` (print release and exit),
 `-once` (single cycle, cron-style), `-autofix=false` (temporarily disable),
-`-scan` (force fresh discovery POSTs), `-api-addr`, `-api-token`, `-config`.
+`-scan` (force fresh discovery POSTs), `-api-addr`, `-api-token`, `-ca-file`,
+`-config`.
 
 **Useful commands:**
 
@@ -247,7 +250,10 @@ services:
 
 No config file needed: every key is a `PROXDNX_*` environment variable.
 (distroless has no shell/curl; add a sidecar healthcheck against
-`http://container:9973/healthz` if you need one.)
+`http://container:9973/healthz` if you need one.) For a Monitor on HTTPS
+with the Proxmox certificate, mount the cluster CA into the container and
+point `PROXDNX_CA_FILE` at it — it is trusted next to the image's own CA
+certificates.
 
 ---
 
@@ -267,18 +273,21 @@ are exercised with `httptest`.
 
 Security posture: renderer labels are slug-restricted (`[a-z0-9-]`), the
 config is validated at startup (URL scheme, interface name, CIDR, listen
-address, positive interval), the API server enforces
+address, positive interval, loadable `ca_file`), the API server enforces
 read/header/idle timeouts, `nosniff` / `no-store`, `X-Frame-Options: DENY`
 and a restrictive CSP, token auth (hash-then-compare, length-leak-free)
-protects every route (`/healthz` exempt) with the token logged only into a
-root-only 0600 log file, file writes are O_EXCL with pid-unique temp names
-(config included — it holds the monitor token/password), the identity probes
-cap redirects and refuse loopback/link-local targets (SSRF guard), the
-monitor client caps response bodies at 8 MiB and re-authenticates once on
-stale-session 401s, slugs colliding with static-infrastructure names are
-reserved (renames refused, sites skipped — one bad name can no longer fail
-the whole Caddyfile), and the installer sha256-verifies downloads against
-the release `checksums.txt` — failing closed when they are missing.
+protects every route (`/healthz` and the release version on
+`/api/public/version` are the only open routes) with the token logged only
+into a root-only 0600 log file, file writes are O_EXCL with pid-unique temp
+names (config included — it holds the monitor token/password), the identity
+probes cap redirects and refuse loopback/link-local targets (SSRF guard),
+the monitor client caps response bodies at 8 MiB, re-authenticates once on
+stale-session 401s and trusts an optional `ca_file` next to the system
+roots — never instead of them; a bundle it cannot load refuses startup —
+slugs colliding with static-infrastructure names are reserved (renames
+refused, sites skipped — one bad name can no longer fail the whole
+Caddyfile), and the installer sha256-verifies downloads against the
+release `checksums.txt` — failing closed when they are missing.
 
 ---
 

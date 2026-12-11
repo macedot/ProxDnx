@@ -258,6 +258,9 @@ token: ""
 user: ""
 password: ""
 totp: ""
+# extra CA bundle (PEM) the monitor client trusts next to the system roots,
+# e.g. /etc/pve/pve-root-ca.pem when the Monitor serves HTTPS
+ca_file: ""
 bridge: vmbr0
 network: ""
 interval: 60s

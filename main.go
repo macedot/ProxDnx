@@ -61,6 +61,7 @@ type Config struct {
 	User       string
 	Password   string
 	TOTP       string
+	CAFile     string // extra PEM bundle the monitor client trusts next to the system roots ("" = system roots only)
 	Bridge     string
 	Network    string
 	Interval   time.Duration
@@ -287,6 +288,13 @@ func (c Config) validate() error {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("url: must be an http(s) URL with a host (got %q)", c.BaseURL)
 	}
+	if c.CAFile != "" {
+		// load it here rather than on first use: a CA that cannot be read
+		// would otherwise surface as a verification error on every cycle
+		if _, err := loadCertPool(c.CAFile); err != nil {
+			return fmt.Errorf("ca_file: %w", err)
+		}
+	}
 	if !validIface(c.Bridge) {
 		return fmt.Errorf("bridge: invalid interface name %q", c.Bridge)
 	}
@@ -309,7 +317,7 @@ func (c Config) validate() error {
 func loadEffectiveConfig() (Config, error) {
 	c := defaultConfig()
 
-	var fConfig, fURL, fToken, fUser, fPass, fTOTP, fBridge, fNetwork, fInterval, fAPI, fAPIToken, fLog string
+	var fConfig, fURL, fToken, fUser, fPass, fTOTP, fCAFile, fBridge, fNetwork, fInterval, fAPI, fAPIToken, fLog string
 	var fCaddy, fAvahi, fHTTP, fScan, fOnce, fVersion, fStatic, fForceHTTPS, fProbe, fAutoFix bool
 	fs := flag.NewFlagSet("proxdnx", flag.ContinueOnError)
 	fs.StringVar(&fConfig, "config", "", "config file path (default ~/.config/proxdnx/config.yaml)")
@@ -318,6 +326,7 @@ func loadEffectiveConfig() (Config, error) {
 	fs.StringVar(&fUser, "user", "", "ProxMenux user (env PROXMENUX_USER)")
 	fs.StringVar(&fPass, "password", "", "ProxMenux password (env PROXMENUX_PASS)")
 	fs.StringVar(&fTOTP, "totp", "", "2FA code (env PROXMENUX_TOTP)")
+	fs.StringVar(&fCAFile, "ca-file", "", "extra CA bundle (PEM) the monitor client trusts next to the system roots, e.g. /etc/pve/pve-root-ca.pem (env PROXDNX_CA_FILE)")
 	fs.StringVar(&fBridge, "bridge", "", "host bridge whose subnet guests are matched against (default vmbr0)")
 	fs.StringVar(&fNetwork, "network", "", "explicit CIDR override, e.g. 10.4.2.0/24")
 	fs.StringVar(&fInterval, "interval", "", "update interval (default 60s)")
@@ -369,6 +378,8 @@ func loadEffectiveConfig() (Config, error) {
 			c.Password = fPass
 		case "totp":
 			c.TOTP = fTOTP
+		case "ca-file":
+			c.CAFile = fCAFile
 		case "bridge":
 			c.Bridge = fBridge
 		case "network":
@@ -491,15 +502,26 @@ func (a *App) validSession(id string) bool {
 	return true
 }
 
+// publicVersionPath answers without the token: the ProxMenux plugin Catalog
+// shows the installed version by asking the app for it.
+const publicVersionPath = "/api/public/version"
+
+// openPath reports the routes that need no token — liveness and the release
+// version. Nothing else is exempt.
+func openPath(p string) bool {
+	return p == "/healthz" || p == publicVersionPath
+}
+
 // requireToken enforces the optional api_token. Browsers log in once via
 // the form (POST /api/login) and keep an HttpOnly session cookie — the
 // token never travels in a URL. API clients present Authorization: Bearer
-// or X-API-Token. /healthz and the login endpoint itself stay open.
-// Compare is constant-time; an empty configured token disables auth.
+// or X-API-Token. /healthz, the public version and the login endpoint
+// itself stay open. Compare is constant-time; an empty configured token
+// disables auth.
 func (a *App) requireToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		loginPath := r.URL.Path == "/api/login" && r.Method == http.MethodPost
-		if a.cfg.APIToken != "" && r.URL.Path != "/healthz" && !loginPath && !a.authorized(r) {
+		if a.cfg.APIToken != "" && !openPath(r.URL.Path) && !loginPath && !a.authorized(r) {
 			if r.URL.Path == "/" && strings.Contains(r.Header.Get("Accept"), "text/html") {
 				// browser: serve the token form instead of raw JSON
 				form := authFormHTML
@@ -580,6 +602,13 @@ func (a *App) routes() http.Handler {
 			"config":           a.cfg.Path,
 			"last_cycle":       a.stats,
 		})
+	})
+	// open without the token (see openPath): the release identifier only — a
+	// release is public, and the ProxMenux Catalog reads this to show the
+	// installed version
+	mux.HandleFunc("GET "+publicVersionPath, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"version": version})
 	})
 	mux.HandleFunc("GET /api/static", func(w http.ResponseWriter, r *http.Request) {
 		a.mu.Lock()
@@ -691,9 +720,9 @@ func (a *App) routes() http.Handler {
 		w.Header().Set("Content-Type", "text/plain")
 		_, _ = io.WriteString(w, "ok")
 	})
-	a.log.Printf("api: listening on http://%s (GET /api/domains, /api/static, /api/status, /healthz)", a.cfg.APIAddr)
+	a.log.Printf("api: listening on http://%s (GET /api/domains, /api/static, /api/status, %s, /healthz)", a.cfg.APIAddr, publicVersionPath)
 	if a.cfg.APIToken != "" {
-		a.log.Printf("api: token auth ENABLED (healthz exempt)")
+		a.log.Printf("api: token auth ENABLED (healthz + public version exempt)")
 	}
 	return secureHeaders(a.requireToken(mux))
 }
@@ -821,8 +850,8 @@ func (a *App) setStats(s CycleStats) {
 //
 //	go build -ldflags "-X main.version=v0.2.1" .
 //
-// Source builds show "dev". Surfaced on the portal footer, /api/status and
-// the -version flag.
+// Source builds show "dev". Surfaced on the portal footer, /api/status,
+// /api/public/version and the -version flag.
 var version = "dev"
 
 // apiTokenOff explicitly disables API auth; an empty api_token means
@@ -882,6 +911,9 @@ func main() {
 	}
 	logger.Printf("proxdnx starting: config=%s url=%s bridge=%s network=%q interval=%s caddy=%v avahi=%v http=%v static=%v force_https=%v probe=%v autofix=%v api_auth=%v",
 		cfg.Path, cfg.BaseURL, cfg.Bridge, cfg.Network, cfg.Interval, cfg.Caddy, cfg.Avahi, cfg.HTTP, cfg.Static, cfg.ForceHTTPS, cfg.Probe, cfg.AutoFix, cfg.APIToken != "")
+	if cfg.CAFile != "" {
+		logger.Printf("monitor: trusting the certificates in %s next to the system roots (ca_file)", cfg.CAFile)
+	}
 
 	if cfg.Caddy {
 		if err := requireActive("caddy"); err != nil {

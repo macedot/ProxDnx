@@ -191,12 +191,60 @@ func TestRoutesStatus(t *testing.T) {
 	}
 }
 
+// TestRoutesPublicVersion: the ProxMenux plugin Catalog shows the installed
+// version by asking the app without a token. With auth on the route must
+// answer anyway — and it is the only route that opens up besides /healthz.
+func TestRoutesPublicVersion(t *testing.T) {
+	old := version
+	defer func() { version = old }()
+	version = "v9.9.9"
+
+	app := newTestApp(nil)
+	app.cfg.APIToken = "s3cret"
+	h := app.routes()
+
+	resp, body := get(t, h, "/api/public/version")
+	if resp.StatusCode != 200 {
+		t.Fatalf("public version: %d %q", resp.StatusCode, body)
+	}
+	if want := `{"version":"v9.9.9"}`; strings.TrimSpace(body) != want {
+		t.Errorf("body = %q, want %s", body, want)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		t.Errorf("content-type = %q, want application/json", ct)
+	}
+	for _, path := range []string{"/api/status", "/api/domains", "/"} {
+		if resp, _ := get(t, h, path); resp.StatusCode != 401 {
+			t.Errorf("GET %s without token = %d, want 401 (only /healthz and the version are open)", path, resp.StatusCode)
+		}
+	}
+
+	// auth off: the same answer
+	app.cfg.APIToken = ""
+	if resp, _ := get(t, app.routes(), "/api/public/version"); resp.StatusCode != 200 {
+		t.Errorf("open mode: %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestOpenPath(t *testing.T) {
+	for _, p := range []string{"/healthz", "/api/public/version"} {
+		if !openPath(p) {
+			t.Errorf("%s must be open", p)
+		}
+	}
+	for _, p := range []string{"", "/", "/api", "/api/status", "/api/public", "/api/public/version/other", "/api/public/versionx"} {
+		if openPath(p) {
+			t.Errorf("%q must NOT be open", p)
+		}
+	}
+}
+
 func TestRoutesMethodAnd404(t *testing.T) {
 	h := newTestApp(nil).routes()
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	for _, path := range []string{"/api/domains", "/api/static", "/api/status"} {
+	for _, path := range []string{"/api/domains", "/api/static", "/api/status", "/api/public/version"} {
 		resp, err := http.Post(srv.URL+path, "application/json", strings.NewReader("{}"))
 		if err != nil {
 			t.Fatalf("POST %s: %v", path, err)

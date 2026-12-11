@@ -88,6 +88,8 @@ func loadConfig(path string, c *Config) (bool, error) {
 			c.Password = v
 		case "totp":
 			c.TOTP = v
+		case "ca_file":
+			c.CAFile = v
 		case "bridge":
 			c.Bridge = v
 		case "network":
@@ -147,6 +149,7 @@ func saveConfig(path string, c *Config) error {
 	fmt.Fprintf(&b, "user: %s\n", yamlValue(c.User))
 	fmt.Fprintf(&b, "password: %s\n", yamlValue(c.Password))
 	fmt.Fprintf(&b, "totp: %s\n", yamlValue(c.TOTP))
+	fmt.Fprintf(&b, "ca_file: %s\n", yamlValue(c.CAFile))
 	fmt.Fprintf(&b, "bridge: %s\n", yamlValue(c.Bridge))
 	fmt.Fprintf(&b, "network: %s\n", yamlValue(c.Network))
 	fmt.Fprintf(&b, "interval: %s\n", c.Interval.String())
@@ -184,7 +187,8 @@ func saveConfig(path string, c *Config) error {
 // applyEnv overlays environment variables onto the config so a deployment
 // can be fully driven without a config file (docker compose et al):
 // PROXDNX_URL, PROXDNX_TOKEN, PROXDNX_USER, PROXDNX_PASSWORD, PROXDNX_TOTP,
-// PROXDNX_BRIDGE, PROXDNX_NETWORK, PROXDNX_INTERVAL, PROXDNX_CADDY,
+// PROXDNX_CA_FILE, PROXDNX_BRIDGE, PROXDNX_NETWORK, PROXDNX_INTERVAL,
+// PROXDNX_CADDY,
 // PROXDNX_AVAHI, PROXDNX_HTTP, PROXDNX_STATIC, PROXDNX_FORCE_HTTPS,
 // PROXDNX_PROBE, PROXDNX_AUTOFIX, PROXDNX_SCAN, PROXDNX_API_ADDR,
 // PROXDNX_API_TOKEN, PROXDNX_LOG_FILE. The legacy PROXMENUX_* names stay as
@@ -213,6 +217,7 @@ func applyEnv(c *Config) error {
 		{"PROXDNX_USER", str(func(c *Config, v string) { c.User = v })},
 		{"PROXDNX_PASSWORD", str(func(c *Config, v string) { c.Password = v })},
 		{"PROXDNX_TOTP", str(func(c *Config, v string) { c.TOTP = v })},
+		{"PROXDNX_CA_FILE", str(func(c *Config, v string) { c.CAFile = v })},
 		{"PROXDNX_BRIDGE", str(func(c *Config, v string) { c.Bridge = v })},
 		{"PROXDNX_NETWORK", str(func(c *Config, v string) { c.Network = v })},
 		{"PROXDNX_INTERVAL", func(c *Config, v string) error {

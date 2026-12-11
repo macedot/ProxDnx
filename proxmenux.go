@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -32,7 +35,7 @@ type Client struct {
 }
 
 func NewClient(cfg Config) *Client {
-	return &Client{
+	c := &Client{
 		base:        strings.TrimRight(cfg.BaseURL, "/"),
 		token:       cfg.Token,
 		user:        cfg.User,
@@ -41,7 +44,54 @@ func NewClient(cfg Config) *Client {
 		http:        &http.Client{Timeout: 150 * time.Second},
 		fixAttempts: map[fixKey]int{},
 	}
+	if cfg.CAFile != "" {
+		// a Monitor on HTTPS with the Proxmox certificate is signed by the
+		// cluster CA, not by a system root — trust ca_file next to them
+		pool, err := loadCertPool(cfg.CAFile)
+		if err != nil {
+			// startup validation refuses this; a bad ca_file must still fail
+			// loudly rather than quietly fall back to the system roots
+			c.http.Transport = errTransport{fmt.Errorf("ca_file: %w", err)}
+			return c
+		}
+		t := &http.Transport{Proxy: http.ProxyFromEnvironment}
+		if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+			t = dt.Clone()
+		}
+		t.TLSClientConfig = &tls.Config{RootCAs: pool}
+		c.http.Transport = t
+	}
+	return c
 }
+
+// loadCertPool returns the system roots plus every certificate in the PEM
+// file: an extra trust anchor for the Monitor, never a replacement for the
+// system roots.
+func loadCertPool(path string) (*x509.CertPool, error) {
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+	return appendCertFile(pool, path)
+}
+
+// appendCertFile adds every certificate in the PEM file to pool, keeping
+// what pool already trusts.
+func appendCertFile(pool *x509.CertPool, path string) (*x509.CertPool, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !pool.AppendCertsFromPEM(data) {
+		return nil, fmt.Errorf("no PEM certificates in %s", path)
+	}
+	return pool, nil
+}
+
+// errTransport fails every request with a fixed error.
+type errTransport struct{ err error }
+
+func (e errTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, e.err }
 
 // Record is one published domain.
 type Record struct {

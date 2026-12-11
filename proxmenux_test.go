@@ -1,12 +1,22 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -341,6 +351,143 @@ func TestNewClientTrimsBase(t *testing.T) {
 	c := NewClient(Config{BaseURL: "http://127.0.0.1:8008/"})
 	if c.base != "http://127.0.0.1:8008" {
 		t.Errorf("base not trimmed: %q", c.base)
+	}
+}
+
+// testCA creates a throwaway CA, writes its certificate to a temp file and
+// returns the path together with a server certificate for 127.0.0.1 signed
+// by it — the shape of a Monitor on HTTPS behind the Proxmox cluster CA.
+func testCA(t *testing.T) (string, tls.Certificate) {
+	t.Helper()
+	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "proxdnx test CA"},
+		NotBefore:             now.Add(-time.Hour),
+		NotAfter:              now.Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: "127.0.0.1"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caFile := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return caFile, tls.Certificate{Certificate: [][]byte{leafDER}, PrivateKey: leafKey}
+}
+
+// TestClientCAFile: a Monitor on HTTPS with the Proxmox certificate is not
+// signed by a system root. ca_file makes the client trust that CA; without
+// it the handshake must still fail, and an unreadable ca_file must fail
+// loudly instead of quietly falling back to the system roots.
+func TestClientCAFile(t *testing.T) {
+	caFile, serverCert := testCA(t)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{serverCert}}
+	srv.StartTLS()
+	defer srv.Close()
+
+	// (the verifier's wording differs per platform: "signed by unknown
+	// authority" on Linux, "certificate is not trusted" on macOS)
+	if _, _, err := NewClient(Config{BaseURL: srv.URL}).do("GET", "/api/vms", 5*time.Second); err == nil ||
+		!strings.Contains(err.Error(), "failed to verify certificate") {
+		t.Errorf("without ca_file the private CA must not be trusted, got %v", err)
+	}
+	b, code, err := NewClient(Config{BaseURL: srv.URL, CAFile: caFile}).do("GET", "/api/vms", 5*time.Second)
+	if err != nil || code != 200 || strings.TrimSpace(string(b)) != `{"ok":true}` {
+		t.Fatalf("with ca_file: code=%d body=%q err=%v", code, b, err)
+	}
+	_, _, err = NewClient(Config{BaseURL: srv.URL, CAFile: caFile + ".missing"}).do("GET", "/api/vms", 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "ca_file") {
+		t.Errorf("unreadable ca_file must fail every request, got %v", err)
+	}
+}
+
+// TestLoadCertPool: the bundle is added to the pool it is loaded into — the
+// system roots in production — and never replaces what was already trusted.
+func TestLoadCertPool(t *testing.T) {
+	caFile, serverCert := testCA(t)
+	leaf, err := x509.ParseCertificate(serverCert.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := loadCertPool(caFile)
+	if err != nil {
+		t.Fatalf("loadCertPool: %v", err)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{Roots: pool}); err != nil {
+		t.Errorf("server certificate must chain to the ca_file bundle: %v", err)
+	}
+
+	// a second CA stands in for roots the pool already trusted: both verify
+	otherFile, otherServer := testCA(t)
+	otherPEM, err := os.ReadFile(otherFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := x509.NewCertPool()
+	if !base.AppendCertsFromPEM(otherPEM) {
+		t.Fatal("second CA not parsed")
+	}
+	otherLeaf, err := x509.ParseCertificate(otherServer.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err = appendCertFile(base, caFile)
+	if err != nil {
+		t.Fatalf("appendCertFile: %v", err)
+	}
+	for name, cert := range map[string]*x509.Certificate{
+		"the ca_file bundle":            leaf,
+		"the roots already in the pool": otherLeaf,
+	} {
+		if _, err := cert.Verify(x509.VerifyOptions{Roots: pool}); err != nil {
+			t.Errorf("%s no longer trusted: %v", name, err)
+		}
+	}
+
+	// a missing file or one without certificates is an error, never a
+	// silently unchanged pool
+	if _, err := loadCertPool(filepath.Join(t.TempDir(), "missing.pem")); err == nil {
+		t.Error("missing ca_file must error")
+	}
+	junk := filepath.Join(t.TempDir(), "junk.pem")
+	if err := os.WriteFile(junk, []byte("not a certificate\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadCertPool(junk); err == nil || !strings.Contains(err.Error(), "no PEM certificates") {
+		t.Errorf("ca_file without certificates must error, got %v", err)
 	}
 }
 

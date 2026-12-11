@@ -18,6 +18,13 @@ user: ""
 password: ""
 totp: ""
 
+# Extra CA bundle (PEM) the monitor client trusts NEXT TO the system roots.
+# Set it when the Monitor serves HTTPS with the Proxmox certificate:
+#   url: https://127.0.0.1:8008
+#   ca_file: /etc/pve/pve-root-ca.pem
+# Unreadable, or holding no certificate: startup is refused.
+ca_file: ""
+
 # Host bridge whose subnet guest IPs are matched against; or pin an
 # explicit CIDR (e.g. 10.4.2.0/24) and leave bridge as-is.
 bridge: vmbr0

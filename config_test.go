@@ -65,6 +65,7 @@ func TestLoadConfig(t *testing.T) {
 		"scan: true",
 		"api_addr: 127.0.0.1:1234",
 		"log_file: /tmp/x.log",
+		`ca_file: "/etc/pve/pve-root-ca.pem"`,
 		"unknown_key: tolerated",
 	}, "\n")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
@@ -77,6 +78,9 @@ func TestLoadConfig(t *testing.T) {
 	}
 	if c.BaseURL != "http://10.0.0.1:8008" || c.Bridge != "vmbr1" || c.Network != "10.4.2.0/24" {
 		t.Errorf("strings not merged: %+v", c)
+	}
+	if c.CAFile != "/etc/pve/pve-root-ca.pem" {
+		t.Errorf("ca_file not merged: %q", c.CAFile)
 	}
 	if c.Interval != 90*time.Second {
 		t.Errorf("interval: got %v", c.Interval)
@@ -102,7 +106,7 @@ func TestSaveConfigRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	want := Config{
 		BaseURL: "http://10.0.0.9:8008", Token: "tok", User: "u", Password: "p@ss #x",
-		TOTP: "123", Bridge: "vmbr9", Network: "10.0.0.0/24", Interval: 90 * time.Second,
+		TOTP: "123", CAFile: "/etc/pve/pve-root-ca.pem", Bridge: "vmbr9", Network: "10.0.0.0/24", Interval: 90 * time.Second,
 		Caddy: true, Avahi: false, HTTP: false, Static: false, ForceHTTPS: true, Probe: true, Scan: true,
 		APIAddr: "127.0.0.1:1234", LogFile: "/tmp/log",
 	}
@@ -150,6 +154,7 @@ func TestApplyEnv(t *testing.T) {
 	t.Setenv("PROXDNX_API_TOKEN", "webtok")
 	t.Setenv("PROXDNX_API_ADDR", "0.0.0.0:9973")
 	t.Setenv("PROXDNX_BRIDGE", "vmbr9")
+	t.Setenv("PROXDNX_CA_FILE", "/etc/pve/pve-root-ca.pem")
 	c = defaultConfig()
 	if err := applyEnv(&c); err != nil {
 		t.Fatalf("applyEnv: %v", err)
@@ -158,6 +163,9 @@ func TestApplyEnv(t *testing.T) {
 		c.Interval != 90*time.Second || c.Probe || !c.AutoFix ||
 		c.APIToken != "webtok" || c.APIAddr != "0.0.0.0:9973" || c.Bridge != "vmbr9" {
 		t.Errorf("PROXDNX_* env not applied: %+v", c)
+	}
+	if c.CAFile != "/etc/pve/pve-root-ca.pem" {
+		t.Errorf("PROXDNX_CA_FILE not applied: %q", c.CAFile)
 	}
 	// malformed values fail loudly instead of being ignored
 	t.Setenv("PROXDNX_INTERVAL", "notaduration")
@@ -193,6 +201,10 @@ func TestValidate(t *testing.T) {
 	if err := good.validate(); err != nil {
 		t.Fatalf("defaults must validate: %v", err)
 	}
+	junk := filepath.Join(t.TempDir(), "junk.pem")
+	if err := os.WriteFile(junk, []byte("not a certificate\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name string
 		mut  func(*Config)
@@ -208,12 +220,20 @@ func TestValidate(t *testing.T) {
 		{"api_addr no port", func(c *Config) { c.APIAddr = "127.0.0.1" }},
 		{"interval zero", func(c *Config) { c.Interval = 0 }},
 		{"interval negative", func(c *Config) { c.Interval = -5 * time.Second }},
+		{"ca_file missing", func(c *Config) { c.CAFile = filepath.Join(t.TempDir(), "nope.pem") }},
+		{"ca_file not a certificate", func(c *Config) { c.CAFile = junk }},
 	}
 	for _, tc := range cases {
 		c := defaultConfig()
 		tc.mut(&c)
-		if err := c.validate(); err == nil {
+		err := c.validate()
+		if err == nil {
 			t.Errorf("%s: expected error, got nil", tc.name)
+			continue
+		}
+		// the offending key names itself, like every other case above
+		if !strings.HasPrefix(err.Error(), strings.SplitN(tc.name, " ", 2)[0]+":") {
+			t.Errorf("%s: error must name the key: %v", tc.name, err)
 		}
 	}
 	// valid values that must pass
@@ -223,6 +243,7 @@ func TestValidate(t *testing.T) {
 	ok.APIAddr = "127.0.0.1:9973"
 	ok.ForceHTTPS = true
 	ok.APIToken = "tok"
+	ok.CAFile, _ = testCA(t)
 	if err := ok.validate(); err != nil {
 		t.Errorf("valid config rejected: %v", err)
 	}
