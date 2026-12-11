@@ -133,7 +133,7 @@ var nameRe = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 // config file). Missing or corrupt file = no overrides.
 func loadNames(path string) map[string]string {
 	m := map[string]string{}
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) // #nosec G304 -- names state path derived from the admin config path
 	if err != nil {
 		return m
 	}
@@ -226,7 +226,7 @@ func validRename(recs []Record, names map[string]string, slug, name string, rese
 }
 
 // execCommand runs a command and returns combined output.
-func execCommand(argv []string) (string, error) {
+func execCommand(argv []string) (string, error) { // #nosec G204 -- argv is built from fixed internal literals (caddy/systemctl/avahi-publish), never from input
 	cmd := exec.Command(argv[0], argv[1:]...)
 	out, err := cmd.CombinedOutput()
 	return string(out), err
@@ -250,8 +250,8 @@ func run(argv ...string) error {
 func setupLogging(path string) *log.Logger {
 	writers := []io.Writer{os.Stdout}
 	if path != "" {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err == nil {
-			if fh, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err == nil { // log can carry the generated api_token: root-only dir
+			if fh, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil { // #nosec G304 -- log path from admin-controlled config
 				_ = os.Chmod(path, 0o600)
 				writers = append(writers, fh)
 			} else {
@@ -705,6 +705,9 @@ func (a *App) routes() http.Handler {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
+		// #nosec G124 -- Secure is set iff the session was established over TLS
+		// (direct or X-Forwarded-Proto); hardcoding it would lock out the
+		// plain-http LAN twins. HttpOnly + SameSite=Lax are always set.
 		http.SetCookie(w, &http.Cookie{
 			Name:     sessionCookieName,
 			Value:    id,

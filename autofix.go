@@ -106,7 +106,7 @@ func openPorts(ip string, ports []int, timeout time.Duration, workers int) map[i
 			if err != nil {
 				return
 			}
-			c.Close()
+			_ = c.Close()
 			mu.Lock()
 			open[port] = true
 			mu.Unlock()

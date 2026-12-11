@@ -69,7 +69,7 @@ func yamlValue(s string) string {
 
 // loadConfig merges a config file into c; returns false if the file is absent.
 func loadConfig(path string, c *Config) (bool, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- config path from admin-controlled flag/config-dir
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
@@ -138,7 +138,7 @@ func loadConfig(path string, c *Config) (bool, error) {
 
 // saveConfig writes the effective config in a stable key order.
 func saveConfig(path string, c *Config) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil { // config holds the api_token + monitor credentials: root-only dir
 		return err
 	}
 	var b strings.Builder
@@ -165,12 +165,12 @@ func saveConfig(path string, c *Config) error {
 	fmt.Fprintf(&b, "api_addr: %s\n", yamlValue(c.APIAddr))
 	fmt.Fprintf(&b, "log_file: %s\n", yamlValue(c.LogFile))
 	tmp := fmt.Sprintf("%s.tmp-proxdnx-%d", path, os.Getpid())
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) // #nosec G304 -- tmp sibling of the admin-config path
 	if err != nil {
 		return err
 	}
 	if _, err := f.WriteString(b.String()); err != nil {
-		f.Close()
+		_ = f.Close()
 		_ = os.Remove(tmp)
 		return err
 	}

@@ -78,7 +78,7 @@ func loadCertPool(path string) (*x509.CertPool, error) {
 // appendCertFile adds every certificate in the PEM file to pool, keeping
 // what pool already trusts.
 func appendCertFile(pool *x509.CertPool, path string) (*x509.CertPool, error) {
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) // #nosec G304 -- ca_file is an admin-controlled config/flag path
 	if err != nil {
 		return nil, err
 	}
@@ -389,7 +389,7 @@ func probeRecords(recs []Record, timeout time.Duration, workers int, logf func(s
 				results <- result{idx: idx, stale: true}
 				return
 			}
-			c.Close()
+			_ = c.Close()
 			title := titleIdentity(identifyTitle(addr))
 			results <- result{idx: idx, title: title}
 		}(i, net.JoinHostPort(r.IP, strconv.Itoa(r.Port)), r.Service)

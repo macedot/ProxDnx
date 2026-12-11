@@ -241,16 +241,16 @@ func hostIP(bridge string) string {
 // (or symlink planted at the predictable legacy name) can never be followed or
 // clobbered — the write either creates a fresh file atomically or fails.
 func writeIfChanged(path, content string, perm os.FileMode) (bool, error) {
-	if cur, err := os.ReadFile(path); err == nil && string(cur) == content {
+	if cur, err := os.ReadFile(path); err == nil && string(cur) == content { // #nosec G304 -- target paths are fixed admin-configured files
 		return false, nil
 	}
 	tmp := fmt.Sprintf("%s.tmp-proxdnx-%d", path, os.Getpid())
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm) // #nosec G304 -- tmp sibling of the same fixed target
 	if err != nil {
 		return false, err
 	}
 	if _, err := f.WriteString(content); err != nil {
-		f.Close()
+		_ = f.Close()
 		_ = os.Remove(tmp)
 		return false, err
 	}
@@ -296,7 +296,9 @@ func applyCaddy(logger *log.Logger, recs []Record, cfg Config) error {
 	cur, _ := os.ReadFile(caddyfile)
 	if len(strings.TrimSpace(string(cur))) > 0 && !hasManagedMarker(string(cur)) {
 		bak := fmt.Sprintf("%s.pre-proxdnx-%s", caddyfile, time.Now().Format("20060102-150405"))
-		if err := os.WriteFile(bak, cur, 0o644); err == nil {
+		// 0600: a Caddyfile can carry credentials (basic-auth hashes) and
+		// #nosec G703 -- backup path is the fixed admin-configured Caddyfile plus a timestamp
+		if err := os.WriteFile(bak, cur, 0o600); err == nil {
 			logger.Printf("caddy: existing unmanaged Caddyfile backed up -> %s", bak)
 		}
 	}
@@ -306,7 +308,9 @@ func applyCaddy(logger *log.Logger, recs []Record, cfg Config) error {
 		return nil
 	}
 	tmp := fmt.Sprintf("%s.tmp-proxdnx-%d", caddyfile, os.Getpid())
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	// 0600: caddy (root) reads it; a Caddyfile can carry credentials
+	// #nosec G304 -- path is the fixed admin-configured Caddyfile plus pid
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
@@ -452,7 +456,7 @@ func applyAvahi(logger *log.Logger, recs []Record, cfg Config) error {
 		logger.Printf("avahi: no records and static entries disabled — nothing written")
 		return nil
 	}
-	if err := os.MkdirAll(avahiServicesDir, 0o755); err != nil {
+	if err := os.MkdirAll(avahiServicesDir, 0o755); err != nil { // #nosec G301 -- avahi-daemon runs as the avahi user and must read /etc/avahi/services
 		return err
 	}
 	changed := 0
@@ -484,7 +488,7 @@ func applyAvahi(logger *log.Logger, recs []Record, cfg Config) error {
 			continue
 		}
 		path := filepath.Join(avahiServicesDir, name)
-		cur, err := os.ReadFile(path)
+		cur, err := os.ReadFile(path) // #nosec G304 -- name is slug-restricted ([a-z0-9-]) and tested
 		if err != nil {
 			continue
 		}
