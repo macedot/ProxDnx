@@ -210,6 +210,9 @@ else
         if command -v curl >/dev/null 2>&1; then curl -fsSL -o "$2" "$1"; else wget -qO "$2" "$1"; fi
     }
     fetch "${DL_URL}/proxdnx-linux-${ARCH}.tar.gz" "$TMP/dl.tar.gz" || { msg_error "download failed: ${DL_URL}/proxdnx-linux-${ARCH}.tar.gz"; exit 1; }
+    # fail closed: an attacker able to tamper with the tarball is able to
+    # drop checksums.txt too — a missing/unmatched checksum must never
+    # degrade into an unverified install.
     if fetch "${DL_URL}/checksums.txt" "$TMP/checksums.txt"; then
         want=$(awk '$2 == "proxdnx-linux-'"${ARCH}"'.tar.gz" {print $1}' "$TMP/checksums.txt")
         got=$(sha256sum "$TMP/dl.tar.gz" | awk '{print $1}')
