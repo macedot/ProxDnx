@@ -879,6 +879,9 @@ func TestPortalHTML(t *testing.T) {
 	if !strings.Contains(off, `:focus-visible`) {
 		t.Error("portal must show a visible focus outline for keyboard users")
 	}
+	if !strings.Contains(off, `registration_mismatch`) {
+		t.Error("portal must surface the ProxMenux registration-mismatch flag (MacRimi/ProxMenux#665)")
+	}
 	// the URL may carry ?token= — cross-origin navigation must never carry it
 	if !strings.Contains(off, `<meta name="referrer" content="no-referrer">`) {
 		t.Error("portal must suppress the Referer header (token in URL)")

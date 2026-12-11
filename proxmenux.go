@@ -104,6 +104,10 @@ type Record struct {
 	Stale    bool   `json:"stale,omitempty"`    // TCP probe failed: port closed
 	Title    string `json:"title,omitempty"`    // detected UI page title ("" unknown)
 	Mismatch bool   `json:"mismatch,omitempty"` // detected UI title disagrees with Service
+	// ProxMenux says the registration does not match the container
+	// (machine-id drift after a legacy restore — MacRimi/ProxMenux#665):
+	// surfaced as-is; registrations carried in the backup self-heal
+	RegMismatch bool `json:"registration_mismatch,omitempty"`
 
 	effSlug string `json:"-"` // slug actually published (default = Slug, or a rename)
 	vmid    int    `json:"-"` // ProxMenux sidecar identity for autofix (internal)
@@ -127,6 +131,11 @@ type AppWatch struct {
 	Ports []struct {
 		Port int `json:"port"`
 	} `json:"ports"`
+	// ProxMenux ≥1.2.8.1: the container's machine-id no longer matches the
+	// one recorded with the registration (legacy restore/migration drift —
+	// MacRimi/ProxMenux#665). Registrations carried in the backup self-heal;
+	// this flag marks the leftovers so consumers can distrust name+ports.
+	RegistrationMismatch bool `json:"registration_mismatch"`
 }
 
 type Discovery struct {
@@ -141,9 +150,10 @@ type Candidate struct {
 }
 
 type portEntry struct {
-	source string
-	name   string
-	port   int
+	source      string
+	name        string
+	port        int
+	regMismatch bool // ProxMenux registration_mismatch (machine-id drift)
 }
 
 func (c *Client) do(method, path string, timeout time.Duration) ([]byte, int, error) {
@@ -315,23 +325,26 @@ func (c *Client) fetchRecords(cfg Config, notef func(string, ...any)) ([]Record,
 				svc = g.Name
 			}
 			appID := ""
+			regMismatch := false
 			if e.source == "app_watch" && len(g.AppWatches) > 0 {
 				for _, w := range g.AppWatches {
 					if w.Name == e.name || (w.Name == "" && w.Slug == e.name) {
 						appID = w.ID
+						regMismatch = w.RegistrationMismatch
 						break
 					}
 				}
 			}
 			recs = append(recs, Record{
-				Domain:  slugify(svc) + ".local",
-				Slug:    slugify(svc),
-				Service: svc,
-				Name:    g.Name,
-				IP:      ip,
-				Port:    e.port,
-				vmid:    g.VMID,
-				appID:   appID,
+				Domain:      slugify(svc) + ".local",
+				Slug:        slugify(svc),
+				Service:     svc,
+				Name:        g.Name,
+				IP:          ip,
+				Port:        e.port,
+				RegMismatch: regMismatch || e.regMismatch,
+				vmid:        g.VMID,
+				appID:       appID,
 			})
 		}
 	}
@@ -575,7 +588,11 @@ func (c *Client) guestPorts(g Guest, forceScan bool) []portEntry {
 			if name == "" {
 				name = w.Slug
 			}
-			add("app_watch", name, p.Port)
+			k := "app_watch|" + name + "|" + strconv.Itoa(p.Port)
+			if !seen[k] {
+				seen[k] = true
+				out = append(out, portEntry{source: "app_watch", name: name, port: p.Port, regMismatch: w.RegistrationMismatch})
+			}
 		}
 	}
 	for _, d := range []struct{ name, path string }{

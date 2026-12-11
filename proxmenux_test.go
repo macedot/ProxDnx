@@ -491,6 +491,52 @@ func TestLoadCertPool(t *testing.T) {
 	}
 }
 
+// TestRegistrationMismatchFlag: ProxMenux ≥1.2.8.1 flags registrations whose
+// machine-id no longer matches the container (legacy restore drift —
+// MacRimi/ProxMenux#665). The flag must ride the Record all the way to the
+// /api/domains JSON so consumers can distrust it.
+func TestRegistrationMismatchFlag(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/vms", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[
+			{"vmid":5,"name":"sonarr-lxc","status":"running","type":"lxc","ips":["127.0.0.1"],
+			 "app_watches":[{"name":"Sonarr","helper_slug":"sonarr","ports":[{"port":8989}],"registration_mismatch":true}]},
+			{"vmid":6,"name":"bazarr-lxc","status":"running","type":"lxc","ips":["127.0.0.2"],
+			 "app_watches":[{"name":"Bazarr","helper_slug":"bazarr","ports":[{"port":6767}]}]}
+		]`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	cfg := Config{BaseURL: srv.URL, Network: "127.0.0.0/8", Probe: false}
+	recs, err := NewClient(cfg).fetchRecords(cfg, func(string, ...any) {})
+	if err != nil {
+		t.Fatalf("fetchRecords: %v", err)
+	}
+	var sonarr, bazarr *Record
+	for i := range recs {
+		switch recs[i].Slug {
+		case "sonarr":
+			sonarr = &recs[i]
+		case "bazarr":
+			bazarr = &recs[i]
+		}
+	}
+	if sonarr == nil || bazarr == nil {
+		t.Fatalf("missing records: %+v", recs)
+	}
+	if !sonarr.RegMismatch {
+		t.Error("sonarr: registration_mismatch=true must set Record.RegMismatch")
+	}
+	if bazarr.RegMismatch {
+		t.Error("bazarr: flag absent must leave RegMismatch false")
+	}
+	b, _ := json.Marshal(sonarr)
+	if !strings.Contains(string(b), `"registration_mismatch":true`) {
+		t.Errorf("Record JSON must expose registration_mismatch, got %s", b)
+	}
+}
+
 // TestFetchRecords exercises the whole pipeline against a stub monitor API:
 // filtering (running + lxc only), subnet matching, port dedup, slug/name
 // fallbacks and bearer auth.

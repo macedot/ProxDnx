@@ -78,7 +78,11 @@ Every 60 seconds it:
 A guest whose port stopped answering is **not** deleted: it stays visible on
 the portal tagged `⚠ stale — port closed` (dimmed, excluded from caddy/avahi
 until it answers again). When the served page title disagrees with the
-registered name, the card gets an amber `⚠ name mismatch` badge. With
+registered name, the card gets an amber `⚠ name mismatch` badge. ProxMenux
+itself (≥1.2.8.1) flags registrations whose machine-id no longer matches the
+container — legacy restores that moved apps between vmids
+([MacRimi/ProxMenux#665](https://github.com/MacRimi/ProxMenux/issues/665)) —
+and ProxDnx surfaces that as `⚠ ProxMenux: registration mismatch`. With
 `autofix: true` the daemon can go one step further and **self-heal** wrong
 ProxMenux registrations (see [Configuration](#️-configuration)).
 
@@ -122,7 +126,7 @@ The daemon exports a small HTTP API reporting every domain it published:
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/domains` | All published domains: `{"domain","service","name","ip","port","stale","title","mismatch"}` |
+| `GET /api/domains` | All published domains: `{"domain","service","name","ip","port","stale","title","mismatch","registration_mismatch"}` |
 | `GET /api/static` | Static infrastructure entries (`enabled`, routes with names + targets) |
 | `GET /api/status` | Interval, enabled writers, `auth` flag, release `version`, last cycle stats (kept/added/removed/changed) |
 | `GET /api/public/version` | Release `version` as `{"version":"vX.Y.Z"}` — **no token needed**: the ProxMenux plugin Catalog asks it to show the installed version |
