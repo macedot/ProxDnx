@@ -39,10 +39,17 @@ func TestDropReserved(t *testing.T) {
 	if _, ok := sites["sonarr"]; !ok {
 		t.Error("sonarr must survive")
 	}
-	// static off: no static names are rendered, nothing is reserved
-	sites2 := map[string]Record{"menux": {Service: "Menux", IP: "10.0.0.6", Port: 80}}
-	if d := dropReserved(sites2, Config{Static: false}); d != nil {
-		t.Errorf("static off must reserve nothing, dropped %v", d)
+	// static off: the static-infrastructure names are not rendered and not
+	// reserved — but "apps" (the portal alias) is reserved always
+	sites2 := map[string]Record{"menux": {Service: "Menux", IP: "10.0.0.6", Port: 80}, "apps": {Service: "Apps", IP: "10.0.0.9", Port: 80}}
+	if d := dropReserved(sites2, Config{Static: false}); fmt.Sprint(d) != "[apps]" {
+		t.Errorf("static off must reserve only the portal alias, dropped %v", d)
+	}
+	if _, ok := sites2["apps"]; ok {
+		t.Error("apps (portal alias) must be dropped even with static off")
+	}
+	if _, ok := sites2["menux"]; !ok {
+		t.Error("static off: menux is not reserved")
 	}
 }
 
@@ -173,11 +180,11 @@ http://menux.local, http://proxmenux.local, http://menux.horus.local {
     reverse_proxy http://127.0.0.1:8008
 }
 
-https://apps.horus.local {
+https://apps.local, https://apps.horus.local {
     reverse_proxy 127.0.0.1:9973
 }
 
-http://apps.horus.local {
+http://apps.local, http://apps.horus.local {
     reverse_proxy 127.0.0.1:9973
 }
 `
@@ -242,14 +249,19 @@ func TestRenderCaddyfileInjectionProof(t *testing.T) {
 		if strings.Contains(got, "\n\n\n") {
 			t.Errorf("name %q produced broken structure", name)
 		}
-		// every site label must be a clean <slug>.local
+		// every site label must be a clean <slug>.local — the portal line
+		// legitimately carries two hosts (apps.local, apps.<host>.local),
+		// so check each comma-separated address
 		for _, line := range strings.Split(got, "\n") {
-			if strings.HasPrefix(line, "https://") && strings.HasSuffix(line, " {") {
-				label := strings.TrimSuffix(strings.TrimPrefix(line, "https://"), " {")
+			for _, addr := range strings.Split(strings.TrimSuffix(line, " {"), ", ") {
+				if !strings.HasPrefix(addr, "https://") || !strings.HasSuffix(line, " {") {
+					continue
+				}
+				label := strings.TrimSuffix(strings.TrimPrefix(addr, "https://"), "")
 				label = strings.TrimSuffix(label, ".local")
 				for _, part := range strings.Split(label, ".") {
 					if part == "" || strings.ContainsAny(part, "} {\";") {
-						t.Errorf("unclean label from %q: %q", name, line)
+						t.Errorf("unclean label from %q: %q", name, addr)
 					}
 				}
 			}
@@ -268,6 +280,7 @@ func TestRenderAliases(t *testing.T) {
 # all aliases point at the host so caddy can route by Host header
 immich.local 10.4.2.99
 plex.local 10.4.2.99
+apps.local 10.4.2.99
 apps.horus.local 10.4.2.99
 menux.local 10.4.2.99
 proxmenux.local 10.4.2.99
@@ -281,16 +294,16 @@ menux.horus.local 10.4.2.99
 			t.Error("bare <host>.local must never be published (avahi conflict rename)")
 		}
 	}
-	if n := countAliases(got); n != 6 {
-		t.Errorf("countAliases = %d, want 6", n)
+	if n := countAliases(got); n != 7 {
+		t.Errorf("countAliases = %d, want 7", n)
 	}
 
 	off := renderAliases(sites, Config{Static: false}, "10.4.2.99", "horus")
 	if strings.Contains(off, "menux") {
 		t.Error("static off must drop static aliases")
 	}
-	if countAliases(off) != 3 {
-		t.Errorf("static off: aliases = %d, want 3", countAliases(off))
+	if countAliases(off) != 4 {
+		t.Errorf("static off: aliases = %d, want 4", countAliases(off))
 	}
 }
 

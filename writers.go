@@ -125,17 +125,21 @@ type site struct {
 	Rec  Record
 }
 
-// reservedNames lists slugs that collide with static-infrastructure names:
-// <host>.local (Proxmox UI) and menux*/proxmenux.local (ProxMenux). A site
-// carrying one of these labels would render a duplicate site address, fail
-// `caddy validate`, and take publication of EVERY app down with it — so such
-// sites are skipped and renames into them refused. Only meaningful while the
-// static entries are rendered (static: true).
+// reservedNames lists slugs that must never be published as app sites and
+// that renames are refused into: "apps" is the portal's single-label alias
+// (apps.local — reserved always, the portal exists regardless of config);
+// <host>.local (Proxmox UI) and menux*/proxmenux.local (ProxMenux) only
+// matter while static entries are rendered (static: true). A site carrying
+// one of these labels would render a duplicate site address, fail
+// `caddy validate`, and take publication of EVERY app down with it.
 func reservedNames(cfg Config) map[string]bool {
-	if !cfg.Static {
-		return nil
+	m := map[string]bool{"apps": true}
+	if cfg.Static {
+		m[hostLabel()] = true
+		m["menux"] = true
+		m["proxmenux"] = true
 	}
-	return map[string]bool{hostLabel(): true, "menux": true, "proxmenux": true}
+	return m
 }
 
 // dropReserved removes reserved-colliding sites in place and returns the
@@ -400,11 +404,13 @@ func renderCaddyfile(sites map[string]Record, cfg Config, host, lanIP string) st
 			}
 		}
 	}
-	// portal: apps dashboard served by this daemon's API server — only on
-	// apps.<host>.local.
-	fmt.Fprintf(&b, "\nhttps://apps.%s.local {\n    reverse_proxy %s\n}\n", host, cfg.APIAddr)
+	// portal: apps dashboard served by this daemon's API server — on
+	// apps.<host>.local plus the single-label apps.local alias (the most
+	// client-compatible form: strict mDNS stacks often refuse multi-label
+	// .local names, single-label works everywhere).
+	fmt.Fprintf(&b, "\nhttps://apps.local, https://apps.%s.local {\n    reverse_proxy %s\n}\n", host, cfg.APIAddr)
 	if cfg.HTTP {
-		fmt.Fprintf(&b, "\nhttp://apps.%s.local {\n    reverse_proxy %s\n}\n", host, cfg.APIAddr)
+		fmt.Fprintf(&b, "\nhttp://apps.local, http://apps.%s.local {\n    reverse_proxy %s\n}\n", host, cfg.APIAddr)
 	}
 	return b.String()
 }
@@ -424,6 +430,7 @@ func renderAliases(sites map[string]Record, cfg Config, hostIP, host string) str
 	for _, s := range slugs {
 		fmt.Fprintf(&ab, "%s.local %s\n", s, hostIP)
 	}
+	fmt.Fprintf(&ab, "apps.local %s\n", hostIP)
 	fmt.Fprintf(&ab, "apps.%s.local %s\n", host, hostIP)
 	if cfg.Static {
 		for _, r := range staticRoutes(host, hostIP, cfg) {
