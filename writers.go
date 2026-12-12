@@ -69,6 +69,10 @@ type StaticRoute struct {
 	Names    []string `json:"names"`
 	Upstream string   `json:"upstream"`
 	Secure   bool     `json:"-"` // https upstream with a self-signed cert (skip verify)
+	// Portal marks the dashboard's own route: listed on the portal and in
+	// /api/static like every static entry, but skipped by the caddy and
+	// avahi renderers — both already handle apps.<host>.local themselves.
+	Portal bool `json:"-"`
 }
 
 // upstreamHost rewrites a base URL's host to the LAN IP, keeping scheme and
@@ -115,6 +119,13 @@ func staticRoutes(host, lanIP string, cfg Config) []StaticRoute {
 			Desc:     "ProxMenux Monitor home",
 			Names:    []string{"menux.local", "proxmenux.local", "menux." + host + ".local"},
 			Upstream: upstreamHost(cfg.BaseURL, ip),
+		},
+		{
+			Label:    "ProxDnx",
+			Desc:     "This dashboard",
+			Names:    []string{"apps." + host + ".local"},
+			Upstream: "http://" + cfg.APIAddr,
+			Portal:   true,
 		},
 	}
 }
@@ -377,6 +388,9 @@ func renderCaddyfile(sites map[string]Record, cfg Config, host, lanIP string) st
 	// proxdnx-mdns-publish via the alias list below.
 	if cfg.Static {
 		for _, r := range staticRoutes(host, lanIP, cfg) {
+			if r.Portal {
+				continue // the portal block is rendered below
+			}
 			names := make([]string, 0, len(r.Names))
 			for _, n := range r.Names {
 				names = append(names, "https://"+n)
@@ -427,6 +441,9 @@ func renderAliases(sites map[string]Record, cfg Config, hostIP, host string) str
 	fmt.Fprintf(&ab, "apps.%s.local %s\n", host, hostIP)
 	if cfg.Static {
 		for _, r := range staticRoutes(host, hostIP, cfg) {
+			if r.Portal {
+				continue // the apps.<host>.local alias line is emitted above
+			}
 			for _, n := range r.Names {
 				if n == host+".local" {
 					continue

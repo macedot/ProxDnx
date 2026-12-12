@@ -93,12 +93,12 @@ func TestHostLabelNeverEmpty(t *testing.T) {
 }
 
 func TestStaticRoutes(t *testing.T) {
-	cfg := Config{BaseURL: "http://127.0.0.1:8008"}
+	cfg := Config{BaseURL: "http://127.0.0.1:8008", APIAddr: "127.0.0.1:9973"}
 	routes := staticRoutes("horus", "10.4.2.99", cfg)
-	if len(routes) != 2 {
-		t.Fatalf("want 2 static routes, got %d", len(routes))
+	if len(routes) != 3 {
+		t.Fatalf("want 3 static routes, got %d", len(routes))
 	}
-	pve, menux := routes[0], routes[1]
+	pve, menux, portal := routes[0], routes[1], routes[2]
 	if pve.Label != "Proxmox VE" || len(pve.Names) != 1 || pve.Names[0] != "horus.local" {
 		t.Errorf("pve route wrong: %+v", pve)
 	}
@@ -107,6 +107,14 @@ func TestStaticRoutes(t *testing.T) {
 	}
 	if menux.Upstream != "http://10.4.2.99:8008" {
 		t.Errorf("menux upstream wrong: %+v", menux)
+	}
+	// the dashboard lists itself like any static entry, flagged so the
+	// caddy/avahi renderers skip it (both render the portal themselves)
+	if portal.Label != "ProxDnx" || !portal.Portal || len(portal.Names) != 1 || portal.Names[0] != "apps.horus.local" {
+		t.Errorf("portal route wrong: %+v", portal)
+	}
+	if portal.Upstream != "http://127.0.0.1:9973" {
+		t.Errorf("portal upstream wrong: %+v", portal)
 	}
 	// no LAN IP: loopback fallback
 	fb := staticRoutes("horus", "", cfg)

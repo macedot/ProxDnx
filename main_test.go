@@ -144,11 +144,16 @@ func TestRoutesStatic(t *testing.T) {
 	if !out.Enabled {
 		t.Error("static must be enabled")
 	}
-	if len(out.Routes) != 2 {
+	if len(out.Routes) != 3 {
 		t.Fatalf("routes: %d", len(out.Routes))
 	}
 	if out.Routes[0].Upstream == "" || !strings.HasSuffix(out.Routes[0].Upstream, ":8006") {
 		t.Errorf("pve upstream: %q", out.Routes[0].Upstream)
+	}
+	// the dashboard lists itself as the third static entry (portal-flagged,
+	// hidden from the json but present for the card)
+	if out.Routes[2].Label != "ProxDnx" || out.Routes[2].Names[0] != "apps."+hostLabel()+".local" {
+		t.Errorf("dashboard route missing: %+v", out.Routes[2])
 	}
 	found := false
 	for _, n := range out.Routes[1].Names {
