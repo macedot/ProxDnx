@@ -91,7 +91,7 @@ any app, so no redirect and no port in the URL (disable with `static: false`):
 
 - `https://<host>.local` → **Proxmox VE web UI** (proxied to `:8006`)
 - `https://menux.local`, `https://proxmenux.local`, `https://menux.<host>.local` → **ProxMenux Monitor** (proxied to the configured monitor URL)
-- only `https://apps.local` and `https://apps.<host>.local` serve the ProxDnx dashboard itself
+- only `https://apps.<host>.local` serves the ProxDnx dashboard itself
 
 Open any published app from any mDNS-capable device on your LAN:
 
@@ -101,9 +101,7 @@ https://immich.local        https://plex.local        https://adguard-home.local
 
 ### Portal
 
-`https://apps.local` (and `https://apps.<host>.local`) serves the dashboard —
-the single-label alias exists because strict mDNS stacks often refuse
-multi-label `.local` names. Log in once with the
+`https://apps.<host>.local` serves the dashboard. Log in once with the
 generated `api_token` — a 30-day HttpOnly session cookie keeps you signed
 in. Every app appears as a `<name>.local` card plus the static
 infrastructure entries, all in the same card format (domain link, service
