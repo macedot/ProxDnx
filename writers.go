@@ -117,17 +117,29 @@ func staticRoutes(host, lanIP string, cfg Config) []StaticRoute {
 		{
 			Label:    "ProxMenux",
 			Desc:     "ProxMenux Monitor home",
-			Names:    []string{"menux.local", "proxmenux.local", "menux." + host + ".local"},
+			Names:    []string{"menux." + host + ".local"},
 			Upstream: upstreamHost(cfg.BaseURL, ip),
 		},
 		{
-			Label:    "ProxDnx",
-			Desc:     "This dashboard",
-			Names:    []string{"apps." + host + ".local"},
-			Upstream: "http://" + cfg.APIAddr,
+			Label: "ProxDnx",
+			Desc:  "This dashboard",
+			Names: []string{"apps." + host + ".local"},
+			// the LAN-IP form of the API addr — the card shows the host box,
+			// never localhost (the caddy portal block still proxies to
+			// cfg.APIAddr itself, which may be loopback-only)
+			Upstream: "http://" + net.JoinHostPort(ip, apiPort(cfg.APIAddr)),
 			Portal:   true,
 		},
 	}
+}
+
+// apiPort extracts the port of the API listen address (fallback: the raw
+// addr when it does not parse).
+func apiPort(addr string) string {
+	if _, p, err := net.SplitHostPort(addr); err == nil {
+		return p
+	}
+	return addr
 }
 
 // site is one Caddy site / avahi service / alias.
@@ -136,9 +148,9 @@ type site struct {
 	Rec  Record
 }
 
-// reservedNames lists slugs that collide with static-infrastructure names:
-// <host>.local (Proxmox UI) and menux*/proxmenux.local (ProxMenux). A site
-// carrying one of these labels would render a duplicate site address, fail
+// reservedNames lists slugs that collide with static-infrastructure names —
+// with the single-label aliases retired, only <host>.local (Proxmox UI)
+// remains. A site carrying it would render a duplicate site address, fail
 // `caddy validate`, and take publication of EVERY app down with it — so such
 // sites are skipped and renames into them refused. Only meaningful while the
 // static entries are rendered (static: true).
@@ -146,7 +158,7 @@ func reservedNames(cfg Config) map[string]bool {
 	if !cfg.Static {
 		return nil
 	}
-	return map[string]bool{hostLabel(): true, "menux": true, "proxmenux": true}
+	return map[string]bool{hostLabel(): true}
 }
 
 // dropReserved removes reserved-colliding sites in place and returns the

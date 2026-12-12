@@ -22,13 +22,13 @@ func TestDropReserved(t *testing.T) {
 		"sonarr": {Service: "Sonarr", IP: "10.0.0.8", Port: 8989},
 	}
 	dropped := dropReserved(sites, Config{Static: true})
-	want := []string{"menux", host}
+	want := []string{host}
 	sort.Strings(want)
 	if fmt.Sprint(dropped) != fmt.Sprint(want) {
 		t.Fatalf("dropped = %v, want %v", dropped, want)
 	}
-	if _, ok := sites["menux"]; ok {
-		t.Error("menux must be dropped")
+	if _, ok := sites["menux"]; !ok {
+		t.Error("menux must survive — the single-label static aliases are retired")
 	}
 	if _, ok := sites[host]; ok {
 		t.Error("host-label slug must be dropped")
@@ -113,25 +113,19 @@ func TestStaticRoutes(t *testing.T) {
 	if portal.Label != "ProxDnx" || !portal.Portal || len(portal.Names) != 1 || portal.Names[0] != "apps.horus.local" {
 		t.Errorf("portal route wrong: %+v", portal)
 	}
-	if portal.Upstream != "http://127.0.0.1:9973" {
-		t.Errorf("portal upstream wrong: %+v", portal)
-	}
 	// no LAN IP: loopback fallback
 	fb := staticRoutes("horus", "", cfg)
 	if fb[0].Upstream != "https://127.0.0.1:8006" || fb[1].Upstream != "http://127.0.0.1:8008" {
 		t.Errorf("fallback upstreams wrong: %+v", fb)
 	}
-	wantNames := []string{"menux.local", "proxmenux.local", "menux.horus.local"}
-	if len(menux.Names) != 3 {
-		t.Fatalf("menux names: %+v", menux)
-	}
-	for i, n := range wantNames {
-		if menux.Names[i] != n {
-			t.Errorf("menux name %d: got %q want %q", i, menux.Names[i], n)
-		}
+	if len(menux.Names) != 1 || menux.Names[0] != "menux.horus.local" {
+		t.Fatalf("menux names (single-label aliases retired): %+v", menux.Names)
 	}
 	if menux.Upstream != "http://10.4.2.99:8008" || menux.Secure {
 		t.Errorf("menux upstream wrong: %+v", menux)
+	}
+	if portal.Upstream != "http://10.4.2.99:9973" {
+		t.Errorf("portal upstream must use the host LAN IP, got %+v", portal)
 	}
 }
 
@@ -173,11 +167,11 @@ http://horus.local {
     }
 }
 
-https://menux.local, https://proxmenux.local, https://menux.horus.local {
+https://menux.horus.local {
     reverse_proxy http://127.0.0.1:8008
 }
 
-http://menux.local, http://proxmenux.local, http://menux.horus.local {
+http://menux.horus.local {
     reverse_proxy http://127.0.0.1:8008
 }
 
@@ -282,8 +276,6 @@ func TestRenderAliases(t *testing.T) {
 immich.local 10.4.2.99
 plex.local 10.4.2.99
 apps.horus.local 10.4.2.99
-menux.local 10.4.2.99
-proxmenux.local 10.4.2.99
 menux.horus.local 10.4.2.99
 `
 	if got != want {
@@ -294,8 +286,8 @@ menux.horus.local 10.4.2.99
 			t.Error("bare <host>.local must never be published (avahi conflict rename)")
 		}
 	}
-	if n := countAliases(got); n != 6 {
-		t.Errorf("countAliases = %d, want 6", n)
+	if n := countAliases(got); n != 4 {
+		t.Errorf("countAliases = %d, want 4", n)
 	}
 
 	off := renderAliases(sites, Config{Static: false}, "10.4.2.99", "horus")

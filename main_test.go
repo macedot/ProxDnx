@@ -157,7 +157,7 @@ func TestRoutesStatic(t *testing.T) {
 	}
 	found := false
 	for _, n := range out.Routes[1].Names {
-		if n == "menux.local" {
+		if n == "menux."+hostLabel()+".local" {
 			found = true
 		}
 	}
@@ -456,8 +456,10 @@ func TestNamesAPI(t *testing.T) {
 	if resp, _ = post(`{"slug":"sonarr","name":"not ok!"}`); resp.StatusCode != 400 {
 		t.Errorf("invalid name must 400, got %d", resp.StatusCode)
 	}
-	// reserved static-infrastructure name (newTestApp runs with static on)
-	if resp, _ = post(`{"slug":"sonarr","name":"menux"}`); resp.StatusCode != 409 {
+	// reserved static-infrastructure name: the host label (newTestApp runs
+	// with static on; menux/proxmenux are no longer reserved — their
+	// single-label aliases are retired)
+	if resp, _ = post(fmt.Sprintf(`{"slug":"sonarr","name":%q}`, hostLabel())); resp.StatusCode != 409 {
 		t.Errorf("reserved name must 409, got %d", resp.StatusCode)
 	}
 	// collision with another app's slug

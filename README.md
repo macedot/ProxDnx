@@ -90,7 +90,7 @@ It also serves a small **static infrastructure layer** — reverse-proxied like
 any app, so no redirect and no port in the URL (disable with `static: false`):
 
 - `https://<host>.local` → **Proxmox VE web UI** (proxied to `:8006`)
-- `https://menux.local`, `https://proxmenux.local`, `https://menux.<host>.local` → **ProxMenux Monitor** (proxied to the configured monitor URL)
+- `https://menux.<host>.local` → **ProxMenux Monitor** (proxied to the configured monitor URL; the single-label `menux.local`/`proxmenux.local` aliases are retired to avoid conflicts with app names)
 - only `https://apps.<host>.local` serves the ProxDnx dashboard itself
 
 Open any published app from any mDNS-capable device on your LAN:
