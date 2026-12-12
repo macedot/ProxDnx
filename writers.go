@@ -308,9 +308,13 @@ func applyCaddy(logger *log.Logger, recs []Record, cfg Config) error {
 		return nil
 	}
 	tmp := fmt.Sprintf("%s.tmp-proxdnx-%d", caddyfile, os.Getpid())
-	// 0600: caddy (root) reads it; a Caddyfile can carry credentials
-	// #nosec G304 -- path is the fixed admin-configured Caddyfile plus pid
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	// 0644: the caddy service user (User=caddy on Debian) must be able to
+	// read its own config — a root-only 0600 Caddyfile silently breaks
+	// every future reload/restart. The generated file carries no secrets
+	// (reverse_proxy directives only); the unmanaged backup above may,
+	// and stays 0600 — caddy never reads it.
+	// #nosec G302 G304 -- world-readable by design (caddy reads it as its service user); path is the fixed admin-configured Caddyfile plus pid
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
