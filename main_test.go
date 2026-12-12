@@ -889,6 +889,14 @@ func TestPortalHTML(t *testing.T) {
 	if !strings.Contains(off, `registration_mismatch`) {
 		t.Error("portal must surface the ProxMenux registration-mismatch flag (MacRimi/ProxMenux#665)")
 	}
+	// app cards use the same chip grammar as infra cards: one monitor chip
+	// with the full URL to the guest IP — no repeated-name chip
+	if !strings.Contains(off, `🖥 <b>'`) {
+		t.Error("app cards must render the monitor chip with the full IP URL")
+	}
+	if strings.Contains(off, `esc(x.name)+'</b></span><span class="chip">`) {
+		t.Error("app cards must not repeat the service name next to the monitor icon")
+	}
 	// the URL may carry ?token= — cross-origin navigation must never carry it
 	if !strings.Contains(off, `<meta name="referrer" content="no-referrer">`) {
 		t.Error("portal must suppress the Referer header (token in URL)")

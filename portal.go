@@ -164,7 +164,10 @@ async function load(){
       c.appendChild(svc);
       if(flags){const fl=document.createElement("div");fl.className="chips";fl.innerHTML=flags;c.appendChild(fl)}
       const ch=document.createElement("div");ch.className="chips";
-      ch.innerHTML='<span class="chip">🖥 <b>'+esc(x.name)+'</b></span><span class="chip"><b>'+esc(x.ip)+'</b>:'+esc(x.port)+'</span>';
+      // same chip grammar as the infrastructure cards: one monitor chip
+      // with the full URL to the guest IP (443 implies https)
+      const scheme=x.port===443?"https":"http";
+      ch.innerHTML='<span class="chip">🖥 <b>'+scheme+'://'+esc(x.ip)+':'+esc(x.port)+'</b></span>';
       c.appendChild(ch);
       c.title="double-click (or Enter) to edit the URL name";
       c.tabIndex=0;
